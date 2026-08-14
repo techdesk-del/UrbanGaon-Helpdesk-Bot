@@ -54,6 +54,14 @@ export async function POST(request) {
       documentText
     );
 
+    if (!process.env.GEMINI_API_KEY) {
+      console.error("[chat/route] Missing GEMINI_API_KEY in environment variables.");
+      return Response.json(
+        { error: "GEMINI_API_KEY is missing. Please set it in Vercel Environment Variables." },
+        { status: 500 }
+      );
+    }
+
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
     const model = genAI.getGenerativeModel({
       model: "gemini-2.5-flash",
@@ -150,7 +158,7 @@ export async function POST(request) {
   } catch (err) {
     console.error("[chat/route] Unhandled error:", err.message);
     return Response.json(
-      { error: "Something went wrong. Please try again." },
+      { error: err.message || "Something went wrong. Please try again." },
       { status: 500 }
     );
   }
