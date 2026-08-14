@@ -9,6 +9,10 @@ const nextConfig = {
   // which is the correct mode for a server-only file-parsing utility.
   serverExternalPackages: ["pdf-parse", "pdfjs-dist"],
 
+  outputFileTracingIncludes: {
+    "/api/**/*": ["./documents/**/*"],
+  },
+
   turbopack: {},
 };
 

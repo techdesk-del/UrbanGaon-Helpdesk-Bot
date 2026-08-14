@@ -36,7 +36,21 @@ export default function LoginPage() {
     setError("");
     setIsSubmitting(true);
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
+      
+      // Save login audit to MongoDB
+      if (userCredential?.user) {
+        await fetch("/api/auth/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            uid: userCredential.user.uid,
+            email: userCredential.user.email || email.trim(),
+            event: "login",
+          }),
+        }).catch((err) => console.error("MongoDB login sync failed:", err));
+      }
+
       router.replace("/");
     } catch (err) {
       const friendly = {

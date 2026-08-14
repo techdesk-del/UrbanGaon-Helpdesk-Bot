@@ -47,7 +47,21 @@ export default function RegisterPage() {
 
     setIsSubmitting(true);
     try {
-      await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      
+      // Save registration data to MongoDB
+      if (userCredential?.user) {
+        await fetch("/api/auth/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            uid: userCredential.user.uid,
+            email: userCredential.user.email || email.trim(),
+            event: "register",
+          }),
+        }).catch((err) => console.error("MongoDB register sync failed:", err));
+      }
+
       setSuccess(true);
     } catch (err) {
       const friendly = {

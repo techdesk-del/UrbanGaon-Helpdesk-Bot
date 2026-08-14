@@ -43,6 +43,7 @@ export async function POST(request) {
     }
 
     const userId = request.headers.get("x-user-id") || "anonymous";
+    const userEmail = (request.headers.get("x-user-email") || "").toLowerCase().trim();
     // Use provided conversationId or generate a new one for this conversation.
     const convId = conversationId || crypto.randomUUID();
 
@@ -105,6 +106,7 @@ export async function POST(request) {
               conversationId: convId,
               conversationTitle,
               userId,
+              userEmail,
               userMessage: message.trim(),
               botReply: cleanReply,
               needsHR,

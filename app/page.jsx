@@ -228,7 +228,10 @@ export default function ChatPage() {
     if (!user) return;
     try {
       const res = await fetch("/api/conversations", {
-        headers: { "x-user-id": user.uid },
+        headers: {
+          "x-user-id": user.uid,
+          "x-user-email": user.email || "",
+        },
       });
       if (res.ok) {
         const data = await res.json();
@@ -251,7 +254,10 @@ export default function ChatPage() {
     setLoadingConv(true);
     try {
       const res = await fetch(`/api/conversations/${convId}`, {
-        headers: { "x-user-id": user.uid },
+        headers: {
+          "x-user-id": user.uid,
+          "x-user-email": user.email || "",
+        },
       });
       if (res.ok) {
         const data = await res.json();
@@ -307,6 +313,7 @@ export default function ChatPage() {
         headers: {
           "Content-Type": "application/json",
           "x-user-id": user?.uid || "anonymous",
+          "x-user-email": user?.email || "",
         },
         body: JSON.stringify({
           message: trimmed,

@@ -15,7 +15,8 @@ import clientPromise from "@/lib/mongodb";
 export async function GET(request, { params }) {
   try {
     const userId = request.headers.get("x-user-id");
-    if (!userId) {
+    const userEmail = (request.headers.get("x-user-email") || "").toLowerCase().trim();
+    if (!userId && !userEmail) {
       return Response.json({ error: "Unauthorized." }, { status: 401 });
     }
 
@@ -25,9 +26,13 @@ export async function GET(request, { params }) {
     const client = await clientPromise;
     const db = client.db("urbangaon");
 
+    const matchFilter = userEmail
+      ? { conversationId: id, $or: [{ userId }, { userEmail }] }
+      : { conversationId: id, userId };
+
     const chats = await db
       .collection("chats")
-      .find({ conversationId: id, userId })
+      .find(matchFilter)
       .sort({ timestamp: 1 })
       .toArray();
 
