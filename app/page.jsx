@@ -79,7 +79,7 @@ function MessageBubble({ role, content, needsHR, userMessage, hrNumber, isStream
 
       <div className={`flex flex-col gap-2 ${isUser ? "items-end" : "items-start"} max-w-[78%] sm:max-w-[70%]`}>
         {/* Bubble */}
-        <div className={`rounded-2xl px-4 py-3 text-sm leading-relaxed prose-chat
+        <div className={`rounded-2xl px-4 py-3 text-sm leading-relaxed prose-chat whitespace-pre-wrap
           ${isUser
             ? "bg-indigo-600 text-white rounded-tr-sm"
             : "bg-[#2a2a2a] text-gray-100 rounded-tl-sm"
