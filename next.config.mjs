@@ -1,12 +1,5 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  // pdf-parse v2 uses pdfjs-dist internally, which tries to resolve a PDF
-  // web worker file. When bundled by Turbopack/webpack it can't find the
-  // worker mjs file in the server chunk directory.
-  //
-  // Marking these packages as server-external tells Next.js to load them
-  // via Node.js native require() at runtime instead of bundling them —
-  // which is the correct mode for a server-only file-parsing utility.
   serverExternalPackages: ["pdf-parse", "pdfjs-dist"],
 
   outputFileTracingIncludes: {
@@ -14,6 +7,45 @@ const nextConfig = {
   },
 
   turbopack: {},
+
+  // Enterprise Security Headers (OWASP Hardening)
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          {
+            key: "X-DNS-Prefetch-Control",
+            value: "on",
+          },
+          {
+            key: "Strict-Transport-Security",
+            value: "max-age=63072000; includeSubDomains; preload",
+          },
+          {
+            key: "X-Frame-Options",
+            value: "DENY", // Anti-Clickjacking
+          },
+          {
+            key: "X-Content-Type-Options",
+            value: "nosniff", // Anti-MIME Sniffing
+          },
+          {
+            key: "Referrer-Policy",
+            value: "strict-origin-when-cross-origin",
+          },
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=(), interest-cohort=()",
+          },
+          {
+            key: "X-XSS-Protection",
+            value: "1; mode=block",
+          },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;
