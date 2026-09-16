@@ -23,6 +23,8 @@ import {
   Database,
   BookOpen,
   Filter,
+  RefreshCw,
+  AlertCircle,
 } from "lucide-react";
 
 const CATEGORIES = [
@@ -51,7 +53,38 @@ export default function KnowledgeBasePortal({ user }) {
   const [uploadError, setUploadError]           = useState("");
   const [uploadSuccess, setUploadSuccess]       = useState(false);
 
+  const [isSyncingDrive, setIsSyncingDrive]     = useState(false);
+  const [syncBanner, setSyncBanner]             = useState(null);
+
   const fileInputRef = useRef(null);
+
+  // Sync all documents from Google Drive Folder into MongoDB
+  async function handleSyncDrive(force = false) {
+    setIsSyncingDrive(true);
+    setSyncBanner(null);
+    try {
+      const res = await fetch(`/api/documents/sync${force ? "?force=true" : ""}`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to sync Google Drive folder.");
+      }
+      setSyncBanner({
+        type: "success",
+        message: data.message || `Synced ${data.syncedCount} documents from Google Drive!`,
+      });
+      await fetchDocuments();
+      setTimeout(() => setSyncBanner(null), 5000);
+    } catch (err) {
+      setSyncBanner({
+        type: "error",
+        message: err.message || "Drive sync failed.",
+      });
+    } finally {
+      setIsSyncingDrive(false);
+    }
+  }
 
   // Fetch documents list
   const fetchDocuments = useCallback(async () => {
@@ -144,35 +177,86 @@ export default function KnowledgeBasePortal({ user }) {
 
   return (
     <div className="flex-1 flex flex-col min-w-0 bg-slate-50/70 overflow-hidden font-sans">
-      {/* Top Action Bar */}
-      <div className="bg-white border-b border-slate-200/80 px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-base font-bold text-slate-900 tracking-tight">
-              Company Policy Knowledge Base
-            </h2>
-            <span className="text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/80 px-2 py-0.5 rounded-full">
-              Drive + RAG
-            </span>
+      {/* Workspace Action Bar */}
+      <div className="bg-white border-b border-slate-200/80 px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 flex-shrink-0 shadow-2xs">
+            <BookOpen size={18} />
           </div>
-          <p className="text-xs text-slate-500 mt-0.5 font-medium">
-            Upload company PDFs to Google Drive & index into MongoDB Atlas Vector Search
-          </p>
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-bold text-slate-900 tracking-tight">
+                Company Policy Knowledge Base
+              </h2>
+              <span className="text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/80 px-2 py-0.5 rounded-full">
+                {documents.length} Indexed
+              </span>
+              <span className="hidden sm:inline-flex text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
+                Drive + RAG
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 font-medium">
+              Synchronized with Google Drive and vectorized into MongoDB Atlas for instant AI helpdesk answers
+            </p>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setUploadError("");
-            setUploadSuccess(false);
-            setShowUploadModal(true);
-          }}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs shadow-indigo-500/20 active:scale-95 transition"
-        >
-          <UploadCloud size={15} />
-          Upload Policy PDF
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleSyncDrive(false)}
+            disabled={isSyncingDrive}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs active:scale-95 transition disabled:opacity-50"
+            title="Scan Google Drive folder for new or updated policy PDFs and vectorize them"
+          >
+            <RefreshCw
+              size={13}
+              className={isSyncingDrive ? "animate-spin text-indigo-600" : "text-slate-500"}
+            />
+            <span>{isSyncingDrive ? "Syncing Drive..." : "Sync from Drive"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setUploadError("");
+              setUploadSuccess(false);
+              setShowUploadModal(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs shadow-indigo-500/20 active:scale-95 transition"
+          >
+            <UploadCloud size={15} />
+            Upload Policy PDF
+          </button>
+        </div>
       </div>
+
+      {/* Sync Status Banner */}
+      {syncBanner && (
+        <div
+          className={`px-6 py-2.5 text-xs font-medium border-b flex items-center justify-between transition-all ${
+            syncBanner.type === "success"
+              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+              : "bg-rose-50 text-rose-800 border-rose-200"
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {syncBanner.type === "success" ? (
+              <CheckCircle2 size={15} className="text-emerald-600 flex-shrink-0" />
+            ) : (
+              <AlertCircle size={15} className="text-rose-600 flex-shrink-0" />
+            )}
+            <span>{syncBanner.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSyncBanner(null)}
+            className="text-slate-400 hover:text-slate-600 text-xs px-1"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Filter & Search Bar */}
       <div className="bg-white/80 backdrop-blur-xs border-b border-slate-200/80 px-6 py-3 flex flex-col md:flex-row items-center justify-between gap-3 shadow-2xs">

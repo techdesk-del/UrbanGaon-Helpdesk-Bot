@@ -73,7 +73,16 @@ export default function LoginPage() {
     }
   }
 
-  if (loading) return null;
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-b from-slate-50 via-slate-100 to-slate-200">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+          <p className="text-xs text-slate-500 font-medium">Initializing portal...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-b from-slate-50 via-slate-100 to-slate-200 px-4">
@@ -81,15 +90,19 @@ export default function LoginPage() {
 
         {/* Logo & Header */}
         <div className="flex flex-col items-center mb-8 gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-600/30 text-white">
-            <Bot size={26} />
+          <div className="bg-white px-5 py-3 rounded-2xl shadow-md border border-slate-200/80 flex items-center justify-center">
+            <img
+              src="/urbangaon-logo.png"
+              alt="UrbanGaon"
+              className="h-11 w-auto object-contain"
+            />
           </div>
           <div className="text-center">
-            <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-              UrbanGaon Assist
-            </h1>
-            <p className="text-xs text-slate-500 mt-1 flex items-center justify-center gap-1.5 font-medium">
-              <ShieldCheck size={14} className="text-indigo-600" />
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-[11px] text-blue-700 font-semibold mb-1">
+              Assist Helpdesk
+            </div>
+            <p className="text-xs text-slate-500 flex items-center justify-center gap-1.5 font-medium">
+              <ShieldCheck size={14} className="text-blue-600" />
               Internal Company Helpdesk · Enterprise Portal
             </p>
           </div>

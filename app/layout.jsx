@@ -14,12 +14,17 @@ const geist = Geist({ subsets: ["latin"] });
 export const metadata = {
   title: "UrbanGaon Assist",
   description: "Internal HR & IT helpdesk assistant for UrbanGaon employees.",
+  icons: {
+    icon: "/urbangaon-icon.png",
+    shortcut: "/urbangaon-icon.png",
+    apple: "/urbangaon-icon.png",
+  },
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body className={`${geist.className} antialiased bg-[#111111] text-gray-100`}>
+      <body className={`${geist.className} antialiased bg-slate-50 text-slate-900`}>
         <AuthProvider>{children}</AuthProvider>
       </body>
     </html>

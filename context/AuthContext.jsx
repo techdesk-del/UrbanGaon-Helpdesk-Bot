@@ -32,13 +32,37 @@ export function AuthProvider({ children }) {
     }
 
     // Subscribe to Firebase auth state changes.
-    // onAuthStateChanged returns an unsubscribe function — call it on cleanup.
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
+    // Includes an error handler and a fallback timeout so embedded IDE iframes/webviews
+    // never get stuck in an infinite loading state.
+    let unsubscribe = () => {};
+    try {
+      unsubscribe = onAuthStateChanged(
+        auth,
+        (firebaseUser) => {
+          setUser(firebaseUser);
+          setLoading(false);
+        },
+        (err) => {
+          console.warn("Firebase Auth error:", err);
+          setUser(null);
+          setLoading(false);
+        }
+      );
+    } catch (err) {
+      console.warn("Failed to subscribe to auth state:", err);
+      setUser(null);
       setLoading(false);
-    });
+    }
 
-    return unsubscribe;
+    // Safety timeout: ensure loading state always resolves within 1.2 seconds max
+    const timer = setTimeout(() => {
+      setLoading(false);
+    }, 1200);
+
+    return () => {
+      clearTimeout(timer);
+      if (typeof unsubscribe === "function") unsubscribe();
+    };
   }, []);
 
   return (

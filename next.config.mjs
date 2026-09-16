@@ -10,6 +10,8 @@ const nextConfig = {
 
   // Enterprise Security Headers (OWASP Hardening)
   async headers() {
+    const isProd = process.env.NODE_ENV === "production";
+
     return [
       {
         source: "/:path*",
@@ -22,10 +24,14 @@ const nextConfig = {
             key: "Strict-Transport-Security",
             value: "max-age=63072000; includeSubDomains; preload",
           },
-          {
-            key: "X-Frame-Options",
-            value: "DENY", // Anti-Clickjacking
-          },
+          ...(isProd
+            ? [
+                {
+                  key: "X-Frame-Options",
+                  value: "DENY", // Anti-Clickjacking (enforced in production)
+                },
+              ]
+            : []),
           {
             key: "X-Content-Type-Options",
             value: "nosniff", // Anti-MIME Sniffing

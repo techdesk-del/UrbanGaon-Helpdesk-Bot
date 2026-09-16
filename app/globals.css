@@ -50,3 +50,20 @@
 /* ─── Message prose ───────────────────────────────────────── */
 .prose-chat p  { margin: 0 0 0.5em; }
 .prose-chat p:last-child { margin-bottom: 0; }
+
+.prose-chat table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.prose-chat th,
+.prose-chat td {
+  padding: 0.625rem 0.875rem;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.prose-chat tr:last-child td {
+  border-bottom: none;
+}
+

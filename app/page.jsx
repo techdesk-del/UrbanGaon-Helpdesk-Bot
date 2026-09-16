@@ -20,6 +20,8 @@ import { auth } from "@/lib/firebase";
 import { useAuth } from "@/context/AuthContext";
 import { buildWhatsAppLink } from "@/lib/whatsapp";
 import KnowledgeBasePortal from "./components/KnowledgeBasePortal";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import {
   Send,
   Plus,
@@ -29,6 +31,8 @@ import {
   Bot,
   MessageSquare,
   BookOpen,
+  Copy,
+  Check,
 } from "lucide-react";
 
 // ─── Date grouping helper ──────────────────────────────────────────────────────
@@ -69,9 +73,11 @@ function groupByDate(conversations) {
 function TypingIndicator() {
   return (
     <div className="flex items-start gap-3">
-      <div className="w-8 h-8 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center flex-shrink-0 mt-0.5 text-indigo-600 shadow-xs">
-        <Bot size={16} />
-      </div>
+      <img
+        src="/urbangaon-icon.png"
+        alt="UrbanGaon"
+        className="w-8 h-8 rounded-xl object-cover flex-shrink-0 mt-0.5 shadow-xs"
+      />
       <div className="bg-white border border-slate-200/80 rounded-2xl rounded-tl-sm px-4 py-3 shadow-xs">
         <div className="flex gap-1.5 items-center h-4">
           <span className="typing-dot w-1.5 h-1.5 rounded-full bg-slate-400" />
@@ -85,28 +91,118 @@ function TypingIndicator() {
 
 function MessageBubble({ role, content, needsHR, userMessage, hrNumber, isStreaming }) {
   const isUser = role === "user";
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    if (!content) return;
+    navigator.clipboard.writeText(content);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
 
   return (
     <div className={`flex items-start gap-3 ${isUser ? "flex-row-reverse" : ""}`}>
       {/* Avatar */}
-      <div
-        className={`flex-shrink-0 w-8 h-8 rounded-xl flex items-center justify-center text-xs font-semibold mt-0.5 shadow-xs
-        ${isUser ? "bg-indigo-600 text-white shadow-indigo-500/20" : "bg-indigo-50 border border-indigo-100 text-indigo-600"}`}
-      >
-        {isUser ? "U" : <Bot size={16} />}
-      </div>
-
-      <div className={`flex flex-col gap-2 ${isUser ? "items-end" : "items-start"} max-w-[82%] sm:max-w-[75%]`}>
-        {/* Bubble */}
-        <div
-          className={`rounded-2xl px-4 py-3 text-sm leading-relaxed prose-chat whitespace-pre-wrap shadow-xs
-          ${isUser
-            ? "bg-indigo-600 text-white rounded-tr-xs shadow-indigo-500/10 font-normal"
-            : "bg-white text-slate-800 border border-slate-200/90 rounded-tl-xs"
-          } ${isStreaming ? "streaming-cursor" : ""}`}
-        >
-          {content || (isStreaming ? "" : "…")}
+      {isUser ? (
+        <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-xs font-semibold mt-0.5 shadow-xs shadow-indigo-500/20">
+          U
         </div>
+      ) : (
+        <img
+          src="/urbangaon-icon.png"
+          alt="UrbanGaon Bot"
+          className="flex-shrink-0 w-8 h-8 rounded-xl object-cover mt-0.5 shadow-xs"
+        />
+      )}
+
+      <div className={`flex flex-col gap-2 ${isUser ? "items-end" : "items-start"} max-w-[88%] sm:max-w-[82%]`}>
+        {/* Bubble */}
+        {isUser ? (
+          <div className="rounded-2xl px-4 py-2.5 text-sm leading-relaxed bg-indigo-600 text-white rounded-tr-xs shadow-indigo-500/10 font-normal whitespace-pre-wrap">
+            {content}
+          </div>
+        ) : (
+          <div className="relative group w-full">
+            <div
+              className={`rounded-2xl px-5 py-4 text-sm leading-relaxed prose-chat shadow-xs bg-white text-slate-800 border border-slate-200/90 rounded-tl-xs ${
+                isStreaming ? "streaming-cursor" : ""
+              }`}
+            >
+              {content ? (
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    table: ({ node, ...props }) => (
+                      <div className="overflow-x-auto my-3 rounded-xl border border-slate-200/90 shadow-2xs">
+                        <table className="min-w-full divide-y divide-slate-200 text-xs text-left" {...props} />
+                      </div>
+                    ),
+                    thead: ({ node, ...props }) => (
+                      <thead className="bg-slate-100/80 text-slate-700 font-semibold uppercase tracking-wider text-[11px]" {...props} />
+                    ),
+                    tbody: ({ node, ...props }) => (
+                      <tbody className="divide-y divide-slate-100 bg-white" {...props} />
+                    ),
+                    tr: ({ node, ...props }) => (
+                      <tr className="hover:bg-slate-50/70 transition-colors" {...props} />
+                    ),
+                    th: ({ node, ...props }) => (
+                      <th className="px-3.5 py-2.5 font-bold text-slate-900 border-b border-slate-200" {...props} />
+                    ),
+                    td: ({ node, ...props }) => (
+                      <td className="px-3.5 py-2.5 text-slate-700 align-middle" {...props} />
+                    ),
+                    h3: ({ node, ...props }) => (
+                      <h3 className="text-sm font-bold text-slate-900 mt-3.5 mb-1.5 flex items-center gap-1.5" {...props} />
+                    ),
+                    h4: ({ node, ...props }) => (
+                      <h4 className="text-xs font-bold text-slate-900 mt-2.5 mb-1" {...props} />
+                    ),
+                    ul: ({ node, ...props }) => (
+                      <ul className="list-disc pl-5 my-2 space-y-1.5 text-xs sm:text-sm text-slate-700" {...props} />
+                    ),
+                    ol: ({ node, ...props }) => (
+                      <ol className="list-decimal pl-5 my-2 space-y-1.5 text-xs sm:text-sm text-slate-700" {...props} />
+                    ),
+                    li: ({ node, ...props }) => (
+                      <li className="leading-relaxed" {...props} />
+                    ),
+                    p: ({ node, ...props }) => (
+                      <p className="my-1.5 leading-relaxed text-xs sm:text-sm text-slate-800" {...props} />
+                    ),
+                    strong: ({ node, ...props }) => (
+                      <strong className="font-semibold text-slate-900" {...props} />
+                    ),
+                    blockquote: ({ node, ...props }) => (
+                      <blockquote className="border-l-3 border-indigo-500 bg-indigo-50/40 pl-3.5 py-2 my-2.5 rounded-r-lg text-slate-700 italic text-xs" {...props} />
+                    ),
+                    code: ({ node, inline, ...props }) => (
+                      <code className="bg-slate-100 text-indigo-700 px-1.5 py-0.5 rounded text-xs font-mono border border-slate-200" {...props} />
+                    ),
+                  }}
+                >
+                  {content}
+                </ReactMarkdown>
+              ) : isStreaming ? (
+                <span className="text-slate-400 italic text-xs">Analyzing policy knowledge base…</span>
+              ) : (
+                "…"
+              )}
+            </div>
+
+            {/* Quick Copy Response on Hover */}
+            {!isStreaming && content && (
+              <button
+                onClick={handleCopy}
+                type="button"
+                className="absolute top-2.5 right-2.5 p-1.5 rounded-lg bg-slate-100/90 hover:bg-slate-200 text-slate-500 hover:text-slate-800 opacity-0 group-hover:opacity-100 transition shadow-2xs"
+                title={copied ? "Copied to clipboard!" : "Copy response"}
+              >
+                {copied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* WhatsApp escalation button */}
         {!isUser && needsHR && hrNumber && (
@@ -158,6 +254,18 @@ function Sidebar({
         className={`fixed inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-200/80 flex flex-col sidebar-transition shadow-sm
         ${isOpen ? "translate-x-0" : "-translate-x-full"} lg:translate-x-0`}
       >
+        {/* Brand Header */}
+        <div className="p-3.5 border-b border-slate-200/80 flex items-center justify-between flex-shrink-0 bg-slate-50/50">
+          <img
+            src="/urbangaon-logo.png"
+            alt="UrbanGaon"
+            className="h-7 w-auto object-contain"
+          />
+          <span className="text-[10px] font-bold tracking-wider bg-blue-50 text-blue-700 border border-blue-200/80 px-2 py-0.5 rounded-full">
+            Helpdesk
+          </span>
+        </div>
+
         {/* Navigation Tabs */}
         <div className="p-3 pb-2 flex flex-col gap-1.5 border-b border-slate-200/80 flex-shrink-0">
           <button
@@ -494,7 +602,18 @@ export default function ChatPage() {
     router.replace("/login");
   }
 
-  if (loading || !user) return null;
+  if (loading) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-slate-50">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-8 h-8 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+          <p className="text-xs text-slate-500 font-medium">Loading UrbanGaon Assist...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) return null;
 
   return (
     <div className="flex h-screen bg-slate-100 text-slate-900 overflow-hidden font-sans">
@@ -526,24 +645,18 @@ export default function ChatPage() {
               <Menu size={18} />
             </button>
 
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-indigo-600 flex items-center justify-center flex-shrink-0 text-white shadow-xs">
-                {activeTab === "policies" ? (
-                  <BookOpen size={16} />
-                ) : (
-                  <Bot size={16} />
-                )}
-              </div>
+            <div className="flex items-center gap-3 min-w-0">
+              <img
+                src="/urbangaon-icon.png"
+                alt="UrbanGaon"
+                className="w-8 h-8 rounded-xl object-cover flex-shrink-0 shadow-xs"
+              />
               <div className="min-w-0">
                 <h1 className="text-sm font-bold text-slate-900 leading-tight">
-                  {activeTab === "policies"
-                    ? "Company Policy Knowledge Base"
-                    : "UrbanGaon Assist"}
+                  UrbanGaon Assist
                 </h1>
                 <p className="text-[11px] text-slate-500 font-medium leading-tight">
-                  {activeTab === "policies"
-                    ? "Google Drive Ingestion · Gemini Vector RAG"
-                    : "HR & IT Helpdesk"}
+                  a perfect balance · HR & IT Workplace Platform
                 </p>
               </div>
             </div>
@@ -613,8 +726,12 @@ export default function ChatPage() {
                 {/* Empty state */}
                 {!loadingConv && messages.length === 0 && (
                   <div className="flex flex-col items-center justify-center min-h-[50vh] text-center gap-4">
-                    <div className="w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shadow-sm">
-                      <MessageSquare size={26} />
+                    <div className="bg-white p-4 rounded-3xl border border-slate-200/80 shadow-md flex items-center justify-center">
+                      <img
+                        src="/urbangaon-logo.png"
+                        alt="UrbanGaon"
+                        className="h-12 w-auto object-contain"
+                      />
                     </div>
                     <div>
                       <p className="text-base font-bold text-slate-800">

@@ -22,6 +22,7 @@ export async function GET(request, { params }) {
 
     // params is a Promise in Next.js 15+
     const { id } = await params;
+    
 
     const client = await clientPromise;
     const db = client.db("urbangaon");
