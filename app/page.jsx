@@ -19,7 +19,13 @@ import { signOut } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { useAuth } from "@/context/AuthContext";
 import { buildWhatsAppLink } from "@/lib/whatsapp";
+import {
+  VOICE_LANGUAGES,
+  getSupportedAudioMimeType,
+  speakText,
+} from "@/lib/voiceUtils";
 import KnowledgeBasePortal from "./components/KnowledgeBasePortal";
+import VoiceModeOverlay from "./components/VoiceModeOverlay";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -29,10 +35,15 @@ import {
   Menu,
   X,
   Bot,
-  MessageSquare,
   BookOpen,
   Copy,
   Check,
+  Mic,
+  Square,
+  Volume2,
+  AudioLines,
+  Loader2,
+  Languages,
 } from "lucide-react";
 
 // ─── Date grouping helper ──────────────────────────────────────────────────────
@@ -89,7 +100,16 @@ function TypingIndicator() {
   );
 }
 
-const MessageBubble = memo(function MessageBubble({ role, content, needsHR, userMessage, hrNumber, isStreaming }) {
+const MessageBubble = memo(function MessageBubble({
+  role,
+  content,
+  needsHR,
+  userMessage,
+  hrNumber,
+  isStreaming,
+  isSpeaking,
+  onToggleSpeak,
+}) {
   const isUser = role === "user";
   const [copied, setCopied] = useState(false);
 
@@ -190,16 +210,36 @@ const MessageBubble = memo(function MessageBubble({ role, content, needsHR, user
               )}
             </div>
 
-            {/* Quick Copy Response on Hover */}
+            {/* Quick Copy & Read Aloud Controls */}
             {!isStreaming && content && (
-              <button
-                onClick={handleCopy}
-                type="button"
-                className="absolute top-2.5 right-2.5 p-1.5 rounded-lg bg-slate-100/90 hover:bg-slate-200 text-slate-500 hover:text-slate-800 opacity-0 group-hover:opacity-100 transition shadow-2xs"
-                title={copied ? "Copied to clipboard!" : "Copy response"}
+              <div
+                className={`absolute top-2.5 right-2.5 flex items-center gap-1 transition ${
+                  isSpeaking ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                }`}
               >
-                {copied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-              </button>
+                <button
+                  onClick={() => onToggleSpeak?.(content)}
+                  type="button"
+                  className={`p-1.5 rounded-lg transition shadow-2xs ${
+                    isSpeaking
+                      ? "bg-indigo-600 text-white hover:bg-indigo-700"
+                      : "bg-slate-100/90 hover:bg-slate-200 text-slate-500 hover:text-slate-800"
+                  }`}
+                  title={isSpeaking ? "Stop reading aloud" : "Read response aloud"}
+                  aria-label={isSpeaking ? "Stop reading aloud" : "Read response aloud"}
+                >
+                  {isSpeaking ? <Square size={12} fill="currentColor" /> : <Volume2 size={13} />}
+                </button>
+                <button
+                  onClick={handleCopy}
+                  type="button"
+                  className="p-1.5 rounded-lg bg-slate-100/90 hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition shadow-2xs"
+                  title={copied ? "Copied to clipboard!" : "Copy response"}
+                  aria-label={copied ? "Copied to clipboard" : "Copy response"}
+                >
+                  {copied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+                </button>
+              </div>
             )}
           </div>
         )}
@@ -411,10 +451,69 @@ export default function ChatPage() {
   const [loadingConv, setLoadingConv]     = useState(false);
   const [sidebarOpen, setSidebarOpen]     = useState(false);
 
+  // Voice & Multilingual state
+  const [voiceModeOpen, setVoiceModeOpen] = useState(false);
+  const [voiceLang, setVoiceLang]         = useState("auto");
+  const [isDictating, setIsDictating]     = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [voiceError, setVoiceError]       = useState("");
+  const [speakingMsgIdx, setSpeakingMsgIdx] = useState(null);
+
   const bottomRef   = useRef(null);
   const textareaRef = useRef(null);
   const scrollContainerRef = useRef(null);
+  const messagesRef = useRef(messages);
+  const activeConvIdRef = useRef(activeConvId);
+  const dictateRecorderRef = useRef(null);
+  const dictateStreamRef = useRef(null);
+  const cancelMsgSpeechRef = useRef(null);
   const hrNumber    = process.env.NEXT_PUBLIC_HR_WHATSAPP_NUMBER;
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    activeConvIdRef.current = activeConvId;
+  }, [activeConvId]);
+
+  const stopMessageSpeech = useCallback(() => {
+    if (cancelMsgSpeechRef.current) {
+      cancelMsgSpeechRef.current();
+      cancelMsgSpeechRef.current = null;
+    }
+    setSpeakingMsgIdx(null);
+  }, []);
+
+  const stopInlineDictation = useCallback(() => {
+    const rec = dictateRecorderRef.current;
+    dictateRecorderRef.current = null;
+    if (rec && rec.state !== "inactive") {
+      try {
+        rec.stop();
+      } catch {
+        // Ignore stop errors
+      }
+    }
+    if (dictateStreamRef.current) {
+      dictateStreamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // Ignore track errors
+        }
+      });
+      dictateStreamRef.current = null;
+    }
+    setIsDictating(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopInlineDictation();
+      stopMessageSpeech();
+    };
+  }, [stopInlineDictation, stopMessageSpeech]);
 
   // ── High performance auto-scroll ──────────────────────────────────────────
   const scrollToBottom = useCallback((smooth = false) => {
@@ -487,137 +586,287 @@ export default function ChatPage() {
 
   // ── Start a new conversation ───────────────────────────────────────────────
   const startNewChat = () => {
+    stopMessageSpeech();
     setActiveConvId(null);
+    activeConvIdRef.current = null;
     setMessages([]);
     textareaRef.current?.focus();
   };
 
-  // ── Send message (60fps batch-throttled streaming) ─────────────────────────
-  const sendMessage = async () => {
-    const trimmed = input.trim();
-    if (!trimmed || isStreaming) return;
-
-    const historyForAPI = messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-
-    const convId = activeConvId || crypto.randomUUID();
-    if (!activeConvId) setActiveConvId(convId);
-
-    setMessages((prev) => [
-      ...prev,
-      { role: "user", content: trimmed },
-      { role: "assistant", content: "", isStreaming: true },
-    ]);
-    setInput("");
-    setIsStreaming(true);
-    setTimeout(() => scrollToBottom(true), 30);
-
-    try {
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-user-id": user?.uid || "anonymous",
-          "x-user-email": user?.email || "",
-        },
-        body: JSON.stringify({
-          message: trimmed,
-          conversationHistory: historyForAPI,
-          conversationId: convId,
-        }),
-      });
-
-      if (!response.ok) {
-        const err = await response.json().catch(() => ({}));
-        setMessages((prev) => [
-          ...prev.slice(0, -1),
-          {
-            role: "assistant",
-            content: err.error || "Something went wrong.",
-            needsHR: false,
-          },
-        ]);
+  // ── Toggle per-message Read Aloud (TTS) ────────────────────────────────────
+  const handleToggleSpeak = useCallback(
+    (idx, text) => {
+      if (speakingMsgIdx === idx) {
+        stopMessageSpeech();
         return;
       }
+      stopMessageSpeech();
+      setSpeakingMsgIdx(idx);
+      cancelMsgSpeechRef.current = speakText({
+        text,
+        preferredLang: voiceLang,
+        onEnd: () => {
+          cancelMsgSpeechRef.current = null;
+          setSpeakingMsgIdx(null);
+        },
+        onError: () => {
+          cancelMsgSpeechRef.current = null;
+          setSpeakingMsgIdx(null);
+        },
+      });
+    },
+    [speakingMsgIdx, stopMessageSpeech, voiceLang]
+  );
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
+  // ── Shared streaming chat sender (used by both text & Voice Mode) ──────────
+  const submitChatMessage = useCallback(
+    async (
+      rawText,
+      { voiceMode = false, preferredLanguage = "auto", onStreamToken } = {}
+    ) => {
+      const trimmed = (rawText || "").trim();
+      if (!trimmed || isStreaming) {
+        return { error: "Message is empty or already streaming." };
+      }
 
-      let renderPending = false;
-      let latestDisplayText = "";
+      stopMessageSpeech();
 
-      const flushStreamingUI = (text) => {
-        latestDisplayText = text;
-        if (!renderPending) {
-          renderPending = true;
-          requestAnimationFrame(() => {
-            renderPending = false;
-            setMessages((prev) => {
-              if (prev.length === 0) return prev;
-              const last = prev[prev.length - 1];
-              if (last && last.role === "assistant" && last.isStreaming) {
-                return [...prev.slice(0, -1), { ...last, content: latestDisplayText }];
-              }
-              return prev;
-            });
-            scrollToBottom(false);
-          });
-        }
-      };
+      const historyForAPI = messagesRef.current.map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+      const convId = activeConvIdRef.current || crypto.randomUUID();
+      if (!activeConvIdRef.current) {
+        activeConvIdRef.current = convId;
+        setActiveConvId(convId);
+      }
 
-        buffer += decoder.decode(value, { stream: true });
+      setMessages((prev) => [
+        ...prev,
+        { role: "user", content: trimmed },
+        { role: "assistant", content: "", isStreaming: true },
+      ]);
+      setIsStreaming(true);
+      setTimeout(() => scrollToBottom(true), 30);
 
-        const nullIdx = buffer.indexOf("\x00");
-        if (nullIdx !== -1) {
-          const textPart = buffer.slice(0, nullIdx);
-          const jsonPart = buffer.slice(nullIdx + 1);
-          let meta = { needsHR: false, conversationId: convId };
-          try {
-            meta = JSON.parse(jsonPart);
-          } catch {
-            /* ignore */
-          }
+      try {
+        const response = await fetch("/api/chat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-user-id": user?.uid || "anonymous",
+            "x-user-email": user?.email || "",
+          },
+          body: JSON.stringify({
+            message: trimmed,
+            conversationHistory: historyForAPI,
+            conversationId: convId,
+            voiceMode,
+            preferredLanguage,
+          }),
+        });
 
-          const cleanText = textPart.replace(/\[NEEDS_HR\]/g, "").trim();
+        if (!response.ok) {
+          const err = await response.json().catch(() => ({}));
+          const errorMsg = err.error || "Something went wrong.";
           setMessages((prev) => [
             ...prev.slice(0, -1),
             {
               role: "assistant",
-              content: cleanText,
-              needsHR: meta.needsHR,
-              userMessage: trimmed,
-              isStreaming: false,
+              content: errorMsg,
+              needsHR: false,
             },
           ]);
+          return { error: errorMsg };
+        }
 
-          scrollToBottom(true);
-          fetchConversations();
-          break;
-        } else {
-          const displayText = buffer.replace(/\[NEEDS_HR\]/g, "");
-          flushStreamingUI(displayText);
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        let renderPending = false;
+        let latestDisplayText = "";
+
+        const flushStreamingUI = (text) => {
+          latestDisplayText = text;
+          onStreamToken?.(text);
+          if (!renderPending) {
+            renderPending = true;
+            requestAnimationFrame(() => {
+              renderPending = false;
+              setMessages((prev) => {
+                if (prev.length === 0) return prev;
+                const last = prev[prev.length - 1];
+                if (last && last.role === "assistant" && last.isStreaming) {
+                  return [...prev.slice(0, -1), { ...last, content: latestDisplayText }];
+                }
+                return prev;
+              });
+              scrollToBottom(false);
+            });
+          }
+        };
+
+        let finalResult = { replyText: "", needsHR: false };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+
+          const nullIdx = buffer.indexOf("\x00");
+          if (nullIdx !== -1) {
+            const textPart = buffer.slice(0, nullIdx);
+            const jsonPart = buffer.slice(nullIdx + 1);
+            let meta = { needsHR: false, conversationId: convId };
+            try {
+              meta = JSON.parse(jsonPart);
+            } catch {
+              /* ignore */
+            }
+
+            const cleanText = textPart.replace(/\[NEEDS_HR\]/g, "").trim();
+            setMessages((prev) => [
+              ...prev.slice(0, -1),
+              {
+                role: "assistant",
+                content: cleanText,
+                needsHR: meta.needsHR,
+                userMessage: trimmed,
+                isStreaming: false,
+              },
+            ]);
+
+            scrollToBottom(true);
+            fetchConversations();
+            finalResult = { replyText: cleanText, needsHR: Boolean(meta.needsHR) };
+            break;
+          } else {
+            const displayText = buffer.replace(/\[NEEDS_HR\]/g, "");
+            flushStreamingUI(displayText);
+          }
+        }
+
+        return finalResult;
+      } catch {
+        const netErr = "Network error — please check your connection and try again.";
+        setMessages((prev) => [
+          ...prev.slice(0, -1),
+          {
+            role: "assistant",
+            content: netErr,
+            needsHR: false,
+          },
+        ]);
+        return { error: netErr };
+      } finally {
+        setIsStreaming(false);
+        if (!voiceMode) {
+          textareaRef.current?.focus();
         }
       }
-    } catch {
-      setMessages((prev) => [
-        ...prev.slice(0, -1),
-        {
-          role: "assistant",
-          content: "Network error — please check your connection and try again.",
-          needsHR: false,
-        },
-      ]);
-    } finally {
-      setIsStreaming(false);
-      textareaRef.current?.focus();
+    },
+    [isStreaming, user, scrollToBottom, fetchConversations, stopMessageSpeech]
+  );
+
+  // ── Inline voice dictation into chat input ─────────────────────────────────
+  const toggleInlineDictation = async () => {
+    setVoiceError("");
+    if (isDictating) {
+      const rec = dictateRecorderRef.current;
+      if (rec && rec.state !== "inactive") {
+        rec.stop();
+      }
+      return;
     }
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setVoiceError("Microphone recording is not supported in this browser.");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      dictateStreamRef.current = stream;
+
+      const mimeType = getSupportedAudioMimeType();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      const audioChunks = [];
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) audioChunks.push(e.data);
+      };
+
+      recorder.onstop = async () => {
+        const blobType = recorder.mimeType || mimeType || "audio/webm";
+        const blob = new Blob(audioChunks, { type: blobType });
+        stopInlineDictation();
+
+        if (blob.size < 200) {
+          setVoiceError("No speech detected. Please try again.");
+          return;
+        }
+
+        setIsTranscribing(true);
+        try {
+          const formData = new FormData();
+          formData.append("audio", blob, "dictation.webm");
+          formData.append("languageHint", voiceLang);
+
+          const res = await fetch("/api/voice/transcribe", {
+            method: "POST",
+            body: formData,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.error || "Voice transcription failed.");
+          }
+          if (data.transcript) {
+            setInput((prev) => (prev ? `${prev.trim()} ${data.transcript}` : data.transcript));
+            textareaRef.current?.focus();
+          } else {
+            setVoiceError("Didn't catch any speech. Tap mic and try again.");
+          }
+        } catch (err) {
+          setVoiceError(err.message || "Could not transcribe audio.");
+        } finally {
+          setIsTranscribing(false);
+        }
+      };
+
+      dictateRecorderRef.current = recorder;
+      recorder.start(250);
+      setIsDictating(true);
+    } catch (err) {
+      stopInlineDictation();
+      if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
+        setVoiceError("Microphone permission denied. Allow mic access in browser settings.");
+      } else {
+        setVoiceError("Could not access microphone.");
+      }
+    }
+  };
+
+  // ── Send text message ──────────────────────────────────────────────────────
+  const sendMessage = async () => {
+    const trimmed = input.trim();
+    if (!trimmed || isStreaming) return;
+    setInput("");
+    setVoiceError("");
+    await submitChatMessage(trimmed, {
+      voiceMode: false,
+      preferredLanguage: voiceLang,
+    });
   };
 
   function handleKeyDown(e) {
@@ -628,6 +877,9 @@ export default function ChatPage() {
   }
 
   async function handleLogout() {
+    stopInlineDictation();
+    stopMessageSpeech();
+    setVoiceModeOpen(false);
     await signOut(auth);
     router.replace("/login");
   }
@@ -720,23 +972,42 @@ export default function ChatPage() {
             </button>
           </div>
 
-          {/* WhatsApp HR button */}
-          {hrNumber && (
-            <a
-              id="header-whatsapp-btn"
-              href={buildWhatsAppLink(hrNumber)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white transition hover:opacity-95 shadow-xs active:scale-95 flex-shrink-0"
-              style={{ backgroundColor: "#25D366" }}
-              title="Contact HR on WhatsApp"
-            >
-              <svg viewBox="0 0 24 24" fill="currentColor" className="w-3.5 h-3.5">
-                <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.890-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
-              </svg>
-              <span className="hidden sm:inline">Contact HR</span>
-            </a>
-          )}
+          {/* Right actions: Voice Mode + WhatsApp HR */}
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {activeTab === "helpdesk" && (
+              <button
+                id="header-voice-mode-btn"
+                type="button"
+                onClick={() => {
+                  stopInlineDictation();
+                  stopMessageSpeech();
+                  setVoiceModeOpen(true);
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition shadow-xs active:scale-95"
+                title="Open conversational Voice Mode (Hindi, English & any language)"
+              >
+                <AudioLines size={14} />
+                <span className="hidden sm:inline">Voice Mode</span>
+              </button>
+            )}
+
+            {hrNumber && (
+              <a
+                id="header-whatsapp-btn"
+                href={buildWhatsAppLink(hrNumber)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white transition hover:opacity-95 shadow-xs active:scale-95 flex-shrink-0"
+                style={{ backgroundColor: "#25D366" }}
+                title="Contact HR on WhatsApp"
+              >
+                <svg viewBox="0 0 24 24" fill="currentColor" className="w-3.5 h-3.5">
+                  <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.890-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
+                </svg>
+                <span className="hidden sm:inline">Contact HR</span>
+              </a>
+            )}
+          </div>
         </header>
 
         {activeTab === "policies" ? (
@@ -780,7 +1051,7 @@ export default function ChatPage() {
                       {[
                         "What are the key stages of the Presales workflow?",
                         "Explain the Employee Referral bonus structure and criteria",
-                        "What is the company leave entitlement and encashment policy?",
+                        "कंपनी की छुट्टी (Leave) और रेफरल बोनस नीति क्या है?",
                       ].map((q) => (
                         <button
                           key={q}
@@ -808,6 +1079,8 @@ export default function ChatPage() {
                       userMessage={msg.userMessage}
                       hrNumber={hrNumber}
                       isStreaming={msg.isStreaming}
+                      isSpeaking={speakingMsgIdx === idx}
+                      onToggleSpeak={(txt) => handleToggleSpeak(idx, txt)}
                     />
                   ))}
 
@@ -819,44 +1092,130 @@ export default function ChatPage() {
             {/* Input */}
             <footer className="flex-shrink-0 bg-white border-t border-slate-200/80 px-4 sm:px-6 py-4 shadow-2xs">
               <div className="max-w-2xl mx-auto">
-                <div className="flex items-end gap-3 bg-slate-50 border border-slate-300 rounded-2xl px-4 py-3 focus-within:bg-white focus-within:border-indigo-600 focus-within:ring-2 focus-within:ring-indigo-500/20 transition">
+                {voiceError && (
+                  <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-1.5 mb-2 font-medium">
+                    {voiceError}
+                  </p>
+                )}
+
+                <div className="flex items-end gap-2 bg-slate-50 border border-slate-300 rounded-2xl px-3.5 py-2.5 focus-within:bg-white focus-within:border-indigo-600 focus-within:ring-2 focus-within:ring-indigo-500/20 transition">
                   <textarea
                     ref={textareaRef}
                     id="message-input"
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={handleKeyDown}
-                    disabled={isStreaming}
+                    disabled={isStreaming || isTranscribing}
                     rows={1}
-                    placeholder="Ask about company policies, SOPs, presales…"
-                    className="flex-1 bg-transparent resize-none text-sm text-slate-900 placeholder-slate-400 focus:outline-none disabled:opacity-50 max-h-36 overflow-y-auto no-scrollbar"
+                    placeholder={
+                      isDictating
+                        ? "Listening… click mic to finish"
+                        : isTranscribing
+                        ? "Transcribing voice…"
+                        : "Ask in English, हिन्दी, or any language…"
+                    }
+                    className="flex-1 bg-transparent resize-none text-sm text-slate-900 placeholder-slate-400 focus:outline-none disabled:opacity-50 max-h-36 overflow-y-auto no-scrollbar py-1"
                     style={{ minHeight: "24px" }}
                   />
+
+                  {/* Inline Voice Dictation Button */}
+                  <button
+                    id="dictate-btn"
+                    type="button"
+                    onClick={toggleInlineDictation}
+                    disabled={isStreaming || isTranscribing}
+                    className={`flex-shrink-0 flex items-center justify-center w-8 h-8 rounded-xl transition shadow-2xs ${
+                      isDictating
+                        ? "bg-rose-500 hover:bg-rose-600 text-white animate-pulse"
+                        : "bg-slate-200/80 hover:bg-slate-300 text-slate-700 disabled:opacity-50"
+                    }`}
+                    title={isDictating ? "Stop recording & transcribe" : "Voice input (any language)"}
+                    aria-label={isDictating ? "Stop recording" : "Voice input"}
+                  >
+                    {isTranscribing ? (
+                      <Loader2 size={15} className="animate-spin" />
+                    ) : isDictating ? (
+                      <Square size={13} fill="currentColor" />
+                    ) : (
+                      <Mic size={15} />
+                    )}
+                  </button>
+
+                  {/* Conversational Voice Mode Button */}
+                  <button
+                    id="voice-mode-btn"
+                    type="button"
+                    onClick={() => {
+                      stopInlineDictation();
+                      stopMessageSpeech();
+                      setVoiceModeOpen(true);
+                    }}
+                    disabled={isStreaming || isDictating || isTranscribing}
+                    className="flex-shrink-0 flex items-center justify-center w-8 h-8 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 disabled:opacity-50 transition"
+                    title="Open hands-free Voice Mode"
+                    aria-label="Open Voice Mode"
+                  >
+                    <AudioLines size={15} />
+                  </button>
+
                   <button
                     id="send-btn"
                     onClick={sendMessage}
-                    disabled={isStreaming || !input.trim()}
+                    disabled={isStreaming || isTranscribing || !input.trim()}
                     className="flex-shrink-0 flex items-center justify-center w-8 h-8 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white transition shadow-xs"
                     aria-label="Send"
                   >
                     <Send size={15} />
                   </button>
                 </div>
-                <p className="text-center text-[11px] text-slate-400 mt-2 font-medium">
-                  <kbd className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-600 font-mono text-[10px]">
-                    Enter
-                  </kbd>{" "}
-                  to send ·{" "}
-                  <kbd className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-600 font-mono text-[10px]">
-                    Shift+Enter
-                  </kbd>{" "}
-                  for new line
-                </p>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 mt-2 text-[11px] text-slate-400 font-medium">
+                  <div className="flex items-center gap-1.5">
+                    <Languages size={12} className="text-slate-400" />
+                    <select
+                      value={voiceLang}
+                      onChange={(e) => setVoiceLang(e.target.value)}
+                      aria-label="Preferred response and voice language"
+                      className="bg-slate-100 hover:bg-slate-200/70 text-slate-600 border border-slate-200 rounded-md px-1.5 py-0.5 text-[11px] font-medium focus:outline-none"
+                    >
+                      {VOICE_LANGUAGES.map((lang) => (
+                        <option key={lang.code} value={lang.code}>
+                          {lang.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <p className="text-center">
+                    <kbd className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-600 font-mono text-[10px]">
+                      Enter
+                    </kbd>{" "}
+                    to send ·{" "}
+                    <kbd className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-600 font-mono text-[10px]">
+                      Shift+Enter
+                    </kbd>{" "}
+                    for new line
+                  </p>
+                </div>
               </div>
             </footer>
           </>
         )}
       </div>
+
+      {/* Interactive Voice Mode Overlay */}
+      {voiceModeOpen && (
+        <VoiceModeOverlay
+          isOpen={voiceModeOpen}
+          onClose={() => setVoiceModeOpen(false)}
+          selectedLang={voiceLang}
+          onSelectLang={setVoiceLang}
+          onSendVoiceMessage={(text, opts) =>
+            submitChatMessage(text, { voiceMode: true, ...opts })
+          }
+          hrNumber={hrNumber}
+        />
+      )}
     </div>
   );
 }
