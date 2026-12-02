@@ -51,7 +51,15 @@ export async function POST(request) {
       );
     }
 
-    const formData = await request.formData();
+    let formData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return Response.json(
+        { error: "Expected multipart/form-data with an audio file." },
+        { status: 400 }
+      );
+    }
     const audio = formData.get("audio");
     const languageHint = sanitizeString(
       String(formData.get("languageHint") || "auto"),
