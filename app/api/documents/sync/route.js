@@ -218,6 +218,11 @@ export async function POST(request) {
       }
     }
 
+    try {
+      const { invalidateDocumentCache } = await import("@/lib/loadDocuments");
+      invalidateDocumentCache();
+    } catch {}
+
     return NextResponse.json({
       success: true,
       message: `Google Drive sync completed. ${results.syncedCount} synced/indexed, ${results.skippedCount} up to date.`,

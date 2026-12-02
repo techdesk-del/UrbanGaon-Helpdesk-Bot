@@ -106,7 +106,10 @@ export default function KnowledgeBasePortal({ user }) {
   }, [searchQuery, selectedCategory]);
 
   useEffect(() => {
-    fetchDocuments();
+    const timer = setTimeout(() => {
+      fetchDocuments();
+    }, 250);
+    return () => clearTimeout(timer);
   }, [fetchDocuments]);
 
   // Handle Policy PDF Upload

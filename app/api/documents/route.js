@@ -9,6 +9,8 @@ import { NextResponse } from "next/server";
 import connectMongoose from "@/lib/mongoose";
 import CompanyDocument from "@/models/CompanyDocument";
 import PolicyChunk from "@/models/PolicyChunk";
+import { triggerBackgroundDriveSync } from "@/lib/autoSync";
+import { invalidateDocumentCache } from "@/lib/loadDocuments";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +20,9 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const search = searchParams.get("search") || "";
     const category = searchParams.get("category") || "";
+
+    // Trigger non-blocking background check for newly added Google Drive documents
+    triggerBackgroundDriveSync(false).catch(() => {});
 
     const query = { isActive: true };
     if (category && category !== "All") {
@@ -69,7 +74,11 @@ export async function DELETE(request) {
     }
 
     // Delete associated vector chunks
-    await PolicyChunk.deleteMany({ documentId: id });
+    await PolicyChunk.deleteMany({
+      $or: [{ documentId: id }, { driveFileId: doc.driveFileId }, { documentTitle: doc.title }],
+    });
+
+    invalidateDocumentCache();
 
     return NextResponse.json({
       success: true,

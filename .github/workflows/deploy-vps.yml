@@ -1,0 +1,37 @@
+name: Auto-Deploy UrbanGaon Assist to VPS
+
+on:
+  push:
+    branches: [master, main]
+    paths-ignore:
+      - 'README.md'
+      - '**.zip'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy latest code to VPS (64.247.186.26)
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_PASSWORD: ${{ secrets.VPS_PASSWORD }}
+        run: |
+          set -euo pipefail
+          HOST="${VPS_HOST:-64.247.186.26}"
+          USER="${VPS_USER:-root}"
+
+          if [ -n "$VPS_SSH_KEY" ]; then
+            mkdir -p ~/.ssh
+            printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+            chmod 600 ~/.ssh/deploy_key
+            ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new "$USER@$HOST" "bash /var/www/urbangaon-assist/deploy/redeploy.sh"
+          elif [ -n "$VPS_PASSWORD" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+            SSHPASS="$VPS_PASSWORD" sshpass -e ssh -o StrictHostKeyChecking=accept-new "$USER@$HOST" "bash /var/www/urbangaon-assist/deploy/redeploy.sh"
+          else
+            echo "ERROR: Set either VPS_SSH_KEY or VPS_PASSWORD in GitHub repository secrets."
+            exit 1
+          fi

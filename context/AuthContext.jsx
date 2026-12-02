@@ -20,6 +20,7 @@ const AuthContext = createContext({ user: null, loading: true });
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  
 
   useEffect(() => {
     // auth is null when Firebase env vars haven't been configured yet.

@@ -13,7 +13,7 @@
 
 export const dynamic = "force-dynamic";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, memo } from "react";
 import { useRouter } from "next/navigation";
 import { signOut } from "firebase/auth";
 import { auth } from "@/lib/firebase";
@@ -89,7 +89,7 @@ function TypingIndicator() {
   );
 }
 
-function MessageBubble({ role, content, needsHR, userMessage, hrNumber, isStreaming }) {
+const MessageBubble = memo(function MessageBubble({ role, content, needsHR, userMessage, hrNumber, isStreaming }) {
   const isUser = role === "user";
   const [copied, setCopied] = useState(false);
 
@@ -223,7 +223,7 @@ function MessageBubble({ role, content, needsHR, userMessage, hrNumber, isStream
       </div>
     </div>
   );
-}
+});
 
 function Sidebar({
   conversations,
@@ -413,7 +413,21 @@ export default function ChatPage() {
 
   const bottomRef   = useRef(null);
   const textareaRef = useRef(null);
+  const scrollContainerRef = useRef(null);
   const hrNumber    = process.env.NEXT_PUBLIC_HR_WHATSAPP_NUMBER;
+
+  // ── High performance auto-scroll ──────────────────────────────────────────
+  const scrollToBottom = useCallback((smooth = false) => {
+    if (!scrollContainerRef.current) return;
+    if (smooth) {
+      scrollContainerRef.current.scrollTo({
+        top: scrollContainerRef.current.scrollHeight,
+        behavior: "smooth",
+      });
+    } else {
+      scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+    }
+  }, []);
 
   // ── Auth guard ────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -460,6 +474,7 @@ export default function ChatPage() {
         if (res.ok) {
           const data = await res.json();
           setMessages(data.messages || []);
+          setTimeout(() => scrollToBottom(false), 50);
         }
       } catch {
         // Silent fallback
@@ -467,7 +482,7 @@ export default function ChatPage() {
         setLoadingConv(false);
       }
     },
-    [activeConvId, user]
+    [activeConvId, user, scrollToBottom]
   );
 
   // ── Start a new conversation ───────────────────────────────────────────────
@@ -477,12 +492,7 @@ export default function ChatPage() {
     textareaRef.current?.focus();
   };
 
-  // ── Auto-scroll ────────────────────────────────────────────────────────────
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isStreaming]);
-
-  // ── Send message (streaming) ───────────────────────────────────────────────
+  // ── Send message (60fps batch-throttled streaming) ─────────────────────────
   const sendMessage = async () => {
     const trimmed = input.trim();
     if (!trimmed || isStreaming) return;
@@ -495,14 +505,14 @@ export default function ChatPage() {
     const convId = activeConvId || crypto.randomUUID();
     if (!activeConvId) setActiveConvId(convId);
 
-    setMessages((prev) => [...prev, { role: "user", content: trimmed }]);
-    setInput("");
-    setIsStreaming(true);
-
     setMessages((prev) => [
       ...prev,
+      { role: "user", content: trimmed },
       { role: "assistant", content: "", isStreaming: true },
     ]);
+    setInput("");
+    setIsStreaming(true);
+    setTimeout(() => scrollToBottom(true), 30);
 
     try {
       const response = await fetch("/api/chat", {
@@ -536,6 +546,28 @@ export default function ChatPage() {
       const decoder = new TextDecoder();
       let buffer = "";
 
+      let renderPending = false;
+      let latestDisplayText = "";
+
+      const flushStreamingUI = (text) => {
+        latestDisplayText = text;
+        if (!renderPending) {
+          renderPending = true;
+          requestAnimationFrame(() => {
+            renderPending = false;
+            setMessages((prev) => {
+              if (prev.length === 0) return prev;
+              const last = prev[prev.length - 1];
+              if (last && last.role === "assistant" && last.isStreaming) {
+                return [...prev.slice(0, -1), { ...last, content: latestDisplayText }];
+              }
+              return prev;
+            });
+            scrollToBottom(false);
+          });
+        }
+      };
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -565,14 +597,12 @@ export default function ChatPage() {
             },
           ]);
 
+          scrollToBottom(true);
           fetchConversations();
           break;
         } else {
-          const displayText = buffer.replace(/\[NEEDS_HR\]/g, "").trim();
-          setMessages((prev) => [
-            ...prev.slice(0, -1),
-            { role: "assistant", content: displayText, isStreaming: true },
-          ]);
+          const displayText = buffer.replace(/\[NEEDS_HR\]/g, "");
+          flushStreamingUI(displayText);
         }
       }
     } catch {
@@ -714,7 +744,10 @@ export default function ChatPage() {
         ) : (
           <>
             {/* Messages */}
-            <main className="flex-1 overflow-y-auto thin-scrollbar px-4 sm:px-6 py-6 bg-slate-100/70">
+            <main
+              ref={scrollContainerRef}
+              className="flex-1 overflow-y-auto thin-scrollbar px-4 sm:px-6 py-6 bg-slate-100/70"
+            >
               <div className="max-w-2xl mx-auto flex flex-col gap-5">
                 {/* Loading past conversation */}
                 {loadingConv && (
